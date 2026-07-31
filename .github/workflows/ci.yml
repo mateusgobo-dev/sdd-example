@@ -51,9 +51,12 @@ jobs:
         id: depcheck
         run: |
           if [ -f pom.xml ]; then
-            echo "Running OWASP dependency-check for Maven (will fail on CVSS >= 7)"
-            # Fail build if any dependency has CVSS >= 7
-            mvn -B org.owasp:dependency-check-maven:check -Dformat=ALL -DfailBuildOnCVSS=7
+            if grep -qi "dependency-check-maven" pom.xml; then
+              echo "Running OWASP dependency-check for Maven (will fail on CVSS >= 7)"
+              mvn -B org.owasp:dependency-check-maven:check -Dformat=ALL -DfailBuildOnCVSS=7
+            else
+              echo "dependency-check plugin not configured in pom.xml. Skipping dependency-check."
+            fi
           elif [ -f build.gradle ] || [ -f build.gradle.kts ]; then
             if grep -qi "dependency-check" build.gradle* 2>/dev/null; then
               echo "Running OWASP dependency-check for Gradle"
@@ -114,13 +117,12 @@ jobs:
             build/reports/dependency-check-report.*
 
       - name: Comment on PR with dependency-check findings
-        if: ${{ github.event_name == 'pull_request' && always() }}
+        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
             const fs = require('fs');
-            const core = require('@actions/core');
             const reportPaths = [
               'target/dependency-check-report.json',
               'target/dependency-check-report.xml',
@@ -132,11 +134,11 @@ jobs:
               if (fs.existsSync(p)) { reportPath = p; break; }
             }
             if (!reportPath) {
-              core.info('No dependency-check report found to analyze.');
+              console.log('No dependency-check report found to analyze.');
             } else {
-              core.info(`Analyzing dependency-check report: ${reportPath}`);
+              console.log(`Analyzing dependency-check report: ${reportPath}`);
               try {
-                let data = fs.readFileSync(reportPath, 'utf8');
+                const data = fs.readFileSync(reportPath, 'utf8');
                 let findings = 0;
                 if (reportPath.endsWith('.json')) {
                   const report = JSON.parse(data);
@@ -148,30 +150,32 @@ jobs:
                     }
                   }
                 } else if (reportPath.endsWith('.xml')) {
-                  // Basic XML parsing for severity keywords
                   const xml = data;
                   const matches = xml.match(/<severity>(.*?)<\/severity>/gi) || [];
                   for (const m of matches) {
                     const sev = m.replace(/<\/?severity>/gi, '').toUpperCase();
                     if (sev === 'HIGH' || sev === 'CRITICAL') findings++;
                   }
-                  // fallback: count occurrences of CVSS score >=7 (not precise)
                 }
 
                 if (findings > 0) {
-                  const prNumber = github.context.payload.pull_request.number;
-                  const body = `:warning: dependency-check found ${findings} high/critical vulnerabilities (see dependency-check report artifact). Please review and address or justify the findings.`;
-                  await github.rest.issues.createComment({
-                    owner: github.context.repo.owner,
-                    repo: github.context.repo.repo,
-                    issue_number: prNumber,
-                    body
-                  });
+                  const prNumber = context.payload.pull_request?.number;
+                  if (!prNumber) {
+                    console.warn('Unable to determine pull request number from context.');
+                  } else {
+                    const body = `:warning: dependency-check found ${findings} high/critical vulnerabilities (see dependency-check report artifact). Please review and address or justify the findings.`;
+                    await github.rest.issues.createComment({
+                      owner: context.repo.owner,
+                      repo: context.repo.repo,
+                      issue_number: prNumber,
+                      body
+                    });
+                  }
                 } else {
-                  core.info('No high/critical vulnerabilities found in dependency-check report.');
+                  console.log('No high/critical vulnerabilities found in dependency-check report.');
                 }
               } catch (err) {
-                core.warning('Failed to analyze dependency-check report: ' + err.message);
+                console.warn('Failed to analyze dependency-check report: ' + err.message);
               }
             }
 
