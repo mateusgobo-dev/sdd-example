@@ -45,6 +45,7 @@ jobs:
             target/failsafe-reports/**
             build/test-results/**
             build/reports/tests/**
+          if-no-files-found: ignore
 
       - name: Run OWASP Dependency-Check (Maven)
         if: ${{ always() }}
@@ -115,9 +116,11 @@ jobs:
           path: |
             target/dependency-check-report.*
             build/reports/dependency-check-report.*
+          if-no-files-found: ignore
 
       - name: Comment on PR with dependency-check findings
         if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
         uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
